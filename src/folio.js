@@ -26,6 +26,14 @@ function normMargin(m = 48) {
   return { top: 0, right: 0, bottom: 0, left: 0, ...m };
 }
 
+// Sequence number for Folio documents in this runtime. Gradient / pattern /
+// clip ids must be unique across documents, not just within one: the Library
+// shows several SVGs on one page (main preview + thumbnails), and the browser
+// resolves url(#id) to the first definition in the document — so two docs
+// both defining lg1 made every header pick up the first doc's gradient
+// (the certificate's gold) instead of its own theme colours.
+let docSeq = 0;
+
 export class Folio {
   /**
    * @param {object} [o]
@@ -46,6 +54,7 @@ export class Folio {
     this.info = { title: o.title, author: o.author, subject: o.subject, keywords: o.keywords, creator: o.creator };
     this.pages = [];
     this._id = 0;
+    this._docId = ++docSeq;
     if (o.defaultFonts && !this.fonts.faces.length) this.useDefaultFonts();
   }
   static get sizes() { return SIZES; }
@@ -54,7 +63,7 @@ export class Folio {
   static inch(v) { return v * 96; }
   static pt(v) { return v * 96 / 72; }
 
-  _uid(p) { return `${p}${++this._id}`; }
+  _uid(p) { return `${p}${this._docId}-${++this._id}`; }
 
   // ---- fonts ------------------------------------------------------------------------------------
   /** Register one font file. `source`: file path (Node), Uint8Array, ArrayBuffer or Buffer. */

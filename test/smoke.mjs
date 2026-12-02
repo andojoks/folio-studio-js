@@ -71,4 +71,25 @@ for (const fam of ['Poppins', 'Lora', 'Playfair Display', 'Cinzel']) {
   assert(families.includes(fam), `bundled family ${fam} should be registered`);
 }
 
+// 5. Gradient / pattern / clip ids are unique across documents. The Library
+// shows several SVGs on one page (main preview + thumbnails); the browser
+// resolves url(#id) to the first definition in the document, so two docs
+// both defining lg1 made every header pick up the certificate's gold
+// gradient instead of its own theme colours.
+{
+  const cert = Folio.fromTemplate('certificate', Folio.template('certificate').sample, {});
+  const card = Folio.fromTemplate('report-card', Folio.template('report-card').sample, {});
+  const svgCert = cert.toSVG(0), svgCard = card.toSVG(0);
+  const ids = (s) => [...new Set([...s.matchAll(/id="(lg\d+-\d+|rg\d+-\d+|pt\d+-\d+|cp\d+-\d+)"/g)].map(m => m[1]))];
+  const certIds = ids(svgCert), cardIds = ids(svgCard);
+  assert(certIds.length > 0 && cardIds.length > 0, 'both docs should define gradients');
+  for (const id of certIds) assert(!cardIds.includes(id), `gradient id ${id} must not appear in both documents`);
+  // The report-card header must reference its own gradient (royal blues),
+  // not the certificate's gold one.
+  const header = svgCard.match(/<rect[^>]*fill="url\(#(lg[0-9-]+)\)"[^>]*>/);
+  assert(header, 'report-card header should fill from a gradient');
+  const def = svgCard.match(new RegExp(`<linearGradient id="${header[1]}"[^>]*>([\\s\\S]*?)</linearGradient>`));
+  assert(def && def[1].includes('#1d3a8a') && def[1].includes('#3b82f6'), 'report-card header gradient should hold the royal theme blues');
+}
+
 console.log(`smoke OK — PDF ${pdf.length} bytes, files in ${out}`);
