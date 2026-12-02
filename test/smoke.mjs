@@ -44,6 +44,27 @@ const fromSvg = Folio.fromSVG(
 );
 assert(fromSvg.toSVG(0, { textMode: 'text' }).includes('ANDO'), 'fromSVG should fill {{name | upper}}');
 
+// 3b. Array-index paths in bindings (signatories[0].name, companyLines[0]).
+// lookup() must split dotted keys AND [index] parts; a plain split('.') left
+// 'signatories[0]' as one key, which never exists, so the value came out empty.
+const fromSvgArr = Folio.fromSVG(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="794" height="1123">' +
+  '<text x="50" y="100" font-size="24">{{signatories[0].name}}</text>' +
+  '<text x="50" y="140" font-size="24">{{signatories[1].role}}</text>' +
+  '<text x="50" y="180" font-size="24">{{companyLines[0]}}</text>' +
+  '<text x="50" y="220" font-size="24">{{billTo.lines[2]}}</text></svg>',
+  {
+    signatories: [{ name: 'Dr. Helena Okoro', role: 'Principal' }, { name: 'Prof. Daniel Mbeki', role: 'Head of Mathematics' }],
+    companyLines: ['27 Independence Road', 'Yaoundé, Cameroon'],
+    billTo: { lines: ['Meridian Education Network', 'Attn: Accounts Payable', '8 Boulevard de la Liberté'] },
+  },
+  { defaultFonts: true },
+);
+const svgArr = fromSvgArr.toSVG(0, { textMode: 'text' });
+for (const v of ['Dr. Helena Okoro', 'Head of Mathematics', '27 Independence Road', '8 Boulevard de la Liberté']) {
+  assert(svgArr.includes(v), `fromSVG should fill array-index binding for ${JSON.stringify(v)}`);
+}
+
 // 4. Fonts registered
 const families = new Folio({ defaultFonts: true }).fonts.families();
 for (const fam of ['Poppins', 'Lora', 'Playfair Display', 'Cinzel']) {

@@ -13,9 +13,14 @@ export const FILTERS = {
 function lookup(path, scopes) {
   path = path.trim();
   if (path === 'this') return scopes[scopes.length - 1].this;
+  // Split into segments: dotted keys and [index] parts, so array paths such
+  // as signatories[0].name and companyLines[0] resolve (a plain split('.')
+  // leaves 'signatories[0]' as one key, which never exists).
+  const segs = [];
+  for (const m of path.matchAll(/([^.[\]]+)|\[(\d+)\]/g)) segs.push(m[1] ?? m[2]);
   for (let i = scopes.length - 1; i >= 0; i--) {
     let cur = scopes[i], ok = true;
-    for (const k of path.split('.')) { if (cur != null && typeof cur === 'object' && k in cur) cur = cur[k]; else { ok = false; break; } }
+    for (const k of segs) { if (cur != null && typeof cur === 'object' && k in cur) cur = cur[k]; else { ok = false; break; } }
     if (ok) return cur;
   }
   return undefined;
