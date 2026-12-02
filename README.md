@@ -135,6 +135,8 @@ const doc = Folio.fromSVG(svgMarkup, {
 bindTemplate(svgMarkup, data);   // fill placeholders without building a document
 ```
 
+`FILTERS` is the filter set behind the pipes (`upper`, `lower`, `title`, `fixed`, `number`, `currency`, `date`) — import it to apply one by hand: `FILTERS.upper('abc')`. `toBase64(bytes)` / `fromBase64(str)` convert between byte arrays and base64 strings (handy for custom fonts).
+
 ## Fonts
 
 Six bundled OFL families live in `fonts/`: Lora, Poppins, Playfair Display, Cinzel, Great Vibes, Pinyon Script. `new Folio({ defaultFonts: true })` registers them in Node automatically; in the browser call `await Folio.loadBundledFonts(url)` first. Generic families map to them (`serif` → Lora, `sans-serif` → Poppins, `cursive` → Great Vibes, `monospace` → Poppins).
