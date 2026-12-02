@@ -1,0 +1,4 @@
+Bundled fonts (all licensed under the SIL Open Font License 1.1, https://openfontlicense.org):
+  Lora, Poppins, Playfair Display, Cinzel, Great Vibes, Pinyon Script.
+Lora / Playfair Display / Cinzel are static instances (400/700) generated from the upstream variable fonts.
+You can delete this folder if you only use your own fonts; call doc.addFont() instead of doc.useDefaultFonts().
