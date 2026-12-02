@@ -9,10 +9,10 @@ const THEMES = {
 export default {
   themes: THEMES,
   title: 'Business letter',
-  description: 'Formal letter with letterhead, recipient block, subject line, justified body, handwritten signature and footer. Themes: classic, forest, plum.',
+  description: 'Formal letter with letterhead, recipient block, subject line, justified body, handwritten signature and footer. The letterhead logo and the signature are replaceable image assets from the builder gallery. Themes: classic, forest, plum.',
   docOptions: { size: 'A4', margin: 0, title: 'Letter' },
   sample: {
-    org: 'Northfield Academy', tagline: 'EDUCATION · RESEARCH · COMMUNITY',
+    org: 'Northfield Academy', logo: null, tagline: 'EDUCATION · RESEARCH · COMMUNITY',
     contact: ['12 Garden Avenue, Bonanjo', 'Douala, Cameroon', '+237 600 000 000', 'office@northfield.example'],
     date: 'October 31, 2026',
     recipient: ['Mr. & Mrs. Tabi Ewane', '45 Rue des Palmiers', 'Akwa, Douala'],
@@ -26,7 +26,7 @@ export default {
       'We look forward to welcoming Naomi to our community and thank you for the confidence you have placed in us.'
     ],
     closing: 'Yours sincerely,',
-    signature: 'Helena Okoro', signer: 'Dr. Helena Okoro', signerTitle: 'Principal',
+    signature: 'Helena Okoro', signatureImage: null, signer: 'Dr. Helena Okoro', signerTitle: 'Principal',
     enclosures: 'Enclosures: Enrolment form, fee schedule, school calendar',
     footer: 'Northfield Academy · Registered institution No. 0417 · www.northfield.example'
   },
@@ -35,9 +35,11 @@ export default {
     const p = doc.addPage();
     const W = p.width, H = p.height, L = 72, R = W - 72;
     p.rect(0, 0, W, 14, { fill: p.linearGradient([T.accent, T.accent, T.accent2], { angle: 90 }) });
-    // letterhead
-    p.text(d.org, L, 74, { font: 'Playfair Display', size: 28, bold: true, color: T.accent });
-    p.text(d.tagline, L, 94, { font: 'Poppins', size: 8.5, letterSpacing: 2.2, color: T.accent2, bold: true });
+    // letterhead — a logo image sits left of the organisation name when set
+    const headX = d.logo ? L + 126 : L;
+    if (d.logo) p.image(d.logo, L, 36, 110, 34, { fit: 'contain' });
+    p.text(d.org, headX, 74, { font: 'Playfair Display', size: 28, bold: true, color: T.accent });
+    p.text(d.tagline, headX, 94, { font: 'Poppins', size: 8.5, letterSpacing: 2.2, color: T.accent2, bold: true });
     d.contact.forEach((c, i) => p.text(c, R, 56 + i * 15, { align: 'right', font: 'Poppins', size: 9.5, color: T.muted }));
     p.line(L, 124, R, 124, { stroke: T.accent, strokeWidth: 1.2 });
     p.line(L, 128, R, 128, { stroke: T.accent2, strokeWidth: 0.6 });
@@ -58,7 +60,9 @@ export default {
     }
     y += 14;
     p.text(d.closing, L, y, { font: 'Lora', size: 12.5, color: T.text });
-    p.text(d.signature, L, y + 58, { font: 'Pinyon Script', size: 42, color: T.accent });
+    // a signature image asset replaces the script signature when set
+    if (d.signatureImage) p.image(d.signatureImage, L, y + 14, 150, 44, { fit: 'contain' });
+    else p.text(d.signature, L, y + 58, { font: 'Pinyon Script', size: 42, color: T.accent });
     p.text(d.signer, L, y + 86, { font: 'Lora', bold: true, size: 12.5, color: T.text });
     p.text(d.signerTitle, L, y + 103, { font: 'Lora', size: 11.5, color: T.muted });
     if (d.enclosures) p.text(d.enclosures, L, y + 140, { font: 'Poppins', size: 9, italic: true, color: T.muted });

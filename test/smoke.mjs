@@ -92,4 +92,35 @@ for (const fam of ['Poppins', 'Lora', 'Playfair Display', 'Cinzel']) {
   assert(def && def[1].includes('#1d3a8a') && def[1].includes('#3b82f6'), 'report-card header gradient should hold the royal theme blues');
 }
 
+// 6. Image asset slots: an embedded data: URI logo and an external URL logo
+// both render, and a custom theme object merges over the preset.
+// (1x1 PNG, used as a stand-in asset.)
+const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+{
+  // embedded logo + signature image on the certificate, and a custom theme
+  const cert = Folio.fromTemplate('certificate', {
+    logo: PIXEL, sealImage: PIXEL,
+    signatories: [{ name: 'Dr. Helena Okoro', role: 'Principal', signature: 'Helena Okoro', signatureImage: PIXEL }],
+  }, { theme: { paper: '#fdfaf0', ink: '#1b2a49', accent: '#123456', soft: '#e8dfc2', edge: '#e6d9a8', ribbon: '#8c1c2b' } });
+  const svg = cert.toSVG(0);
+  const imgs = [...svg.matchAll(/<image[^>]*href="([^"]+)"/g)].map(m => m[1]);
+  assert(imgs.length === 3, `certificate with logo+seal+signatureImage should emit 3 <image> elements, got ${imgs.length}`);
+  assert(imgs.every(h => h === PIXEL), 'certificate images should carry the embedded data URI');
+  assert(svg.includes('#123456'), 'a custom theme object should override the preset accent');
+  const certPdf = cert.toPDF();
+  assert(certPdf instanceof Uint8Array && certPdf.length > 1000, 'certificate PDF with embedded images should be non-empty');
+  // an external URL logo passes through into the SVG (the browser loads it);
+  // PDF export still needs bytes, so it throws a clear error instead.
+  const idUrl = Folio.fromTemplate('id-card', { logo: 'https://example.com/logo.png', photo: 'https://example.com/photo.jpg' });
+  const idSvg = idUrl.toSVG(0);
+  assert(idSvg.includes('href="https://example.com/logo.png"'), 'an external logo URL should pass through into the SVG');
+  assert(idSvg.includes('href="https://example.com/photo.jpg"'), 'an external photo URL should pass through into the SVG');
+  assert.throws(() => idUrl.toPDF(), /Remote images are not fetched/, 'PDF export of a remote image should fail with a clear error');
+  // no assets: the ID card still renders its placeholders, and the
+  // certificate still draws its seal and script signatures.
+  const idPlain = Folio.fromTemplate('id-card', {});
+  assert(idPlain.toSVG(0).includes('<svg'), 'ID card without assets should still render');
+  assert(!Folio.fromTemplate('certificate', {}).toSVG(0).includes('<image'), 'certificate without assets should emit no <image> elements');
+}
+
 console.log(`smoke OK — PDF ${pdf.length} bytes, files in ${out}`);

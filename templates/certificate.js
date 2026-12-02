@@ -15,10 +15,11 @@ function corner(c, gold) {
 export default {
   themes: THEMES,
   title: 'Certificate',
-  description: 'Landscape award certificate with ornate border, seal, script recipient name and signature lines. Themes: navy, emerald, burgundy.',
+  description: 'Landscape award certificate with ornate border, seal, script recipient name and signature lines. The school logo, seal and signatories\' signatures are replaceable image assets from the builder gallery. Themes: navy, emerald, burgundy.',
   docOptions: { size: 'A4', orientation: 'landscape', margin: 0, title: 'Certificate' },
   sample: {
     organization: 'Northfield Academy of Sciences',
+    logo: null, sealImage: null,
     title: 'Certificate',
     subtitle: 'of Achievement',
     presentedTo: 'This certificate is proudly presented to',
@@ -26,7 +27,7 @@ export default {
     reason: 'for outstanding performance and dedication in the Advanced Mathematics Programme, achieving the highest distinction in the class of 2026.',
     date: 'June 14, 2026',
     certificateNo: 'NAS-2026-00417',
-    signatories: [{ name: 'Dr. Helena Okoro', role: 'Principal', signature: 'Helena Okoro' }, { name: 'Prof. Daniel Mbeki', role: 'Head of Mathematics', signature: 'D. Mbeki' }]
+    signatories: [{ name: 'Dr. Helena Okoro', role: 'Principal', signature: 'Helena Okoro', signatureImage: null }, { name: 'Prof. Daniel Mbeki', role: 'Head of Mathematics', signature: 'D. Mbeki', signatureImage: null }]
   },
   render(doc, d, o = {}) {
     const T = theme(THEMES, o.theme, 'navy');
@@ -47,6 +48,7 @@ export default {
     corner(p.group({ transform: `translate(0 ${H}) scale(1 -1)` }), gold);
     corner(p.group({ transform: `translate(${W} ${H}) scale(-1 -1)` }), gold);
     // --- heading
+    if (d.logo) p.image(d.logo, cx - 60, 52, 120, 44, { fit: 'contain' });
     p.text(d.organization.toUpperCase(), cx, 118, { align: 'center', font: 'Cinzel', size: 15, letterSpacing: 5, color: T.accent, bold: true });
     p.text(d.title, cx, 196, { align: 'center', font: 'Cinzel', size: 70, bold: true, color: T.ink, letterSpacing: 3 });
     p.text(d.subtitle.toUpperCase(), cx, 240, { align: 'center', font: 'Cinzel', size: 21, letterSpacing: 11, bold: true, color: '#b8890f' });
@@ -59,20 +61,25 @@ export default {
     p.text(d.recipient, cx, 392, { align: 'center', font: 'Great Vibes', size: 80, color: T.accent });
     p.line(cx - 250, 408, cx + 250, 408, { stroke: '#b8890f', strokeWidth: 1.4 });
     p.textBlock(d.reason, { x: cx - 330, y: 428, width: 660, align: 'center', font: 'Lora', size: 16, lineHeight: 1.6, color: '#333' });
-    // --- seal with ribbons
+    // --- seal with ribbons (a seal image asset replaces the drawn seal)
     const sy = 596;
-    p.polygon([[cx - 34, sy + 30], [cx - 6, sy + 36], [cx - 22, sy + 108], [cx - 36, sy + 92], [cx - 56, sy + 98]], { fill: T.ribbon });
-    p.polygon([[cx + 34, sy + 30], [cx + 6, sy + 36], [cx + 22, sy + 108], [cx + 36, sy + 92], [cx + 56, sy + 98]], { fill: T.ribbon, opacity: 0.92 });
-    p.polygon(starPoints(cx, sy, 62, 55, 30), { fill: gold, stroke: '#8f6a0a', strokeWidth: 0.6 });
-    p.circle(cx, sy, 46, { fill: 'none', stroke: '#fff', strokeWidth: 1.6, strokeOpacity: 0.85 });
-    p.circle(cx, sy, 40, { fill: 'none', stroke: '#fff', strokeWidth: 0.8, strokeOpacity: 0.7, dash: [2, 3] });
-    p.text(initials(d.organization), cx, sy + 10, { align: 'center', font: 'Cinzel', size: 28, bold: true, color: '#fff', opacity: 0.95 });
-    // --- signatures
+    if (d.sealImage) {
+      p.image(d.sealImage, cx - 62, sy - 62, 124, 124, { fit: 'contain' });
+    } else {
+      p.polygon([[cx - 34, sy + 30], [cx - 6, sy + 36], [cx - 22, sy + 108], [cx - 36, sy + 92], [cx - 56, sy + 98]], { fill: T.ribbon });
+      p.polygon([[cx + 34, sy + 30], [cx + 6, sy + 36], [cx + 22, sy + 108], [cx + 36, sy + 92], [cx + 56, sy + 98]], { fill: T.ribbon, opacity: 0.92 });
+      p.polygon(starPoints(cx, sy, 62, 55, 30), { fill: gold, stroke: '#8f6a0a', strokeWidth: 0.6 });
+      p.circle(cx, sy, 46, { fill: 'none', stroke: '#fff', strokeWidth: 1.6, strokeOpacity: 0.85 });
+      p.circle(cx, sy, 40, { fill: 'none', stroke: '#fff', strokeWidth: 0.8, strokeOpacity: 0.7, dash: [2, 3] });
+      p.text(initials(d.organization), cx, sy + 10, { align: 'center', font: 'Cinzel', size: 28, bold: true, color: '#fff', opacity: 0.95 });
+    }
+    // --- signatures (a signature image asset replaces the script text)
     const sigs = d.signatories || [];
     const slots = sigs.length === 1 ? [cx - 120] : [150, W - 150 - 240];
     sigs.slice(0, 2).forEach((s, i) => {
       const x = slots[i] ?? slots[0];
-      if (s.signature) p.text(s.signature, x + 120, 640, { align: 'center', font: 'Pinyon Script', size: 38, color: T.accent });
+      if (s.signatureImage) p.image(s.signatureImage, x + 40, 610, 160, 38, { fit: 'contain' });
+      else if (s.signature) p.text(s.signature, x + 120, 640, { align: 'center', font: 'Pinyon Script', size: 38, color: T.accent });
       p.line(x, 652, x + 240, 652, { stroke: T.ink, strokeWidth: 0.9 });
       p.text(s.name, x + 120, 672, { align: 'center', font: 'Poppins', bold: true, size: 12.5, color: T.ink });
       p.text(s.role, x + 120, 689, { align: 'center', font: 'Poppins', size: 10.5, color: '#666' });

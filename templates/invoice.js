@@ -9,10 +9,10 @@ const THEMES = {
 export default {
   themes: THEMES,
   title: 'Invoice',
-  description: 'Clean invoice with gradient header, status badge, line items, tax and totals. Themes: teal, indigo, slate.',
+  description: 'Clean invoice with gradient header, status badge, line items, tax and totals. The company logo is a replaceable image asset from the builder gallery. Themes: teal, indigo, slate.',
   docOptions: { size: 'A4', margin: 0, title: 'Invoice' },
   sample: {
-    company: 'Savanna Digital Studio', companyLines: ['27 Independence Road', 'Yaoundé, Cameroon', 'billing@savanna.example'],
+    company: 'Savanna Digital Studio', logo: null, companyLines: ['27 Independence Road', 'Yaoundé, Cameroon', 'billing@savanna.example'],
     number: 'INV-2026-0142', issued: 'October 31, 2026', due: 'November 30, 2026', status: 'DUE',
     billTo: { name: 'Meridian Education Network', lines: ['Attn: Accounts Payable', '8 Boulevard de la Liberté', 'Douala, Cameroon'] },
     currency: '$',
@@ -33,6 +33,8 @@ export default {
     p.rect(0, 0, W, 190, { fill: p.linearGradient([T.accent, T.accent2], { angle: 120 }) });
     p.circle(W - 40, 20, 150, { fill: '#fff', opacity: 0.07 });
     p.circle(W - 150, 170, 90, { fill: '#fff', opacity: 0.06 });
+    // a logo image asset sits top right, above the company name, when set
+    if (d.logo) p.image(d.logo, R - 150, 22, 150, 36, { fit: 'contain' });
     p.text('INVOICE', L, 92, { font: 'Poppins', bold: true, size: 40, color: '#fff', letterSpacing: 6 });
     p.text(d.number, L, 120, { font: 'Poppins', size: 13, color: '#d1fae5', letterSpacing: 1 });
     p.text(d.company, R, 66, { align: 'right', font: 'Playfair Display', bold: true, size: 20, color: '#fff' });

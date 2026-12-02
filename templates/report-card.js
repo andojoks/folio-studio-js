@@ -12,10 +12,10 @@ const remark = { A: 'Excellent', B: 'Very good', C: 'Good', D: 'Satisfactory', E
 export default {
   themes: THEMES,
   title: 'Report card',
-  description: 'Student report card: header, student details, subject table with grade chips, performance bars, summary tiles, comments and grading key. Themes: royal, crimson, forest.',
+  description: 'Student report card: header, student details, subject table with grade chips, performance bars, summary tiles, comments and grading key. The school logo is a replaceable image asset from the builder gallery. Themes: royal, crimson, forest.',
   docOptions: { size: 'A4', margin: 0, title: 'Report Card' },
   sample: {
-    school: 'Northfield Academy', motto: 'Knowledge · Integrity · Service', term: 'Second Term', year: '2025 / 2026',
+    school: 'Northfield Academy', logo: null, motto: 'Knowledge · Integrity · Service', term: 'Second Term', year: '2025 / 2026',
     student: { name: 'Naomi Ewane', id: 'NA-2024-0381', class: 'Form 4 Science', age: 15, gender: 'Female' },
     subjects: [
       { name: 'Mathematics', ca: 27, exam: 62 }, { name: 'English Language', ca: 24, exam: 58 }, { name: 'Physics', ca: 26, exam: 55 },
@@ -35,8 +35,14 @@ export default {
     p.rect(0, 0, W, 138, { fill: p.linearGradient([T.accent, T.accent2], { angle: 110 }) });
     p.circle(W - 30, 0, 130, { fill: '#fff', opacity: 0.07 });
     p.circle(W - 150, 130, 70, { fill: '#fff', opacity: 0.06 });
-    p.circle(L + 32, 56, 26, { fill: '#fff', opacity: 0.95 });
-    p.text(d.school[0], L + 32, 66, { align: 'center', font: 'Playfair Display', bold: true, size: 30, color: T.accent });
+    // a logo image asset replaces the school initial in the header when set
+    if (d.logo) {
+      p.rect(L + 6, 30, 52, 52, { rx: 10, fill: '#fff' });
+      p.image(d.logo, L + 10, 34, 44, 44, { fit: 'contain' });
+    } else {
+      p.circle(L + 32, 56, 26, { fill: '#fff', opacity: 0.95 });
+      p.text(d.school[0], L + 32, 66, { align: 'center', font: 'Playfair Display', bold: true, size: 30, color: T.accent });
+    }
     p.text(d.school, L + 76, 52, { font: 'Playfair Display', bold: true, size: 26, color: '#fff' });
     p.text(d.motto.toUpperCase(), L + 77, 72, { font: 'Poppins', size: 8, letterSpacing: 2, color: '#dbeafe' });
     p.text('STUDENT REPORT CARD', L, 114, { font: 'Poppins', bold: true, size: 13, letterSpacing: 4, color: '#fff' });

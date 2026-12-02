@@ -29,6 +29,12 @@ function attrs(opts = {}, skip = []) {
 
 export function toDataURI(src) {
   if (typeof src === 'string' && src.startsWith('data:')) return src;
+  // External links are passed through untouched: the SVG renderer emits them
+  // as <image href="..."> and the browser loads them, so a logo or photo can
+  // be an external asset URL. (PDF export needs the actual bytes, so it still
+  // requires an embedded data: URI — see loadImageBytes — and the builder's
+  // asset gallery embeds a URL at ingest time for exactly that reason.)
+  if (typeof src === 'string' && /^https?:\/\//i.test(src)) return src;
   const bytes = typeof src === 'string' ? readFileBytes(src) : toU8(src);
   const kind = sniff(bytes);
   if (!kind) throw new Error('Unrecognized image data (expected PNG, JPEG or SVG)');
@@ -36,6 +42,9 @@ export function toDataURI(src) {
   return `data:${mime};base64,${toBase64(bytes)}`;
 }
 export function imageSize(src) {
+  // A remote image cannot be sized without fetching it; callers that use a
+  // URL must supply w and h (all bundled templates do).
+  if (typeof src === 'string' && /^https?:\/\//i.test(src)) return null;
   const bytes = typeof src === 'string' && src.startsWith('data:') ? null : (typeof src === 'string' ? readFileBytes(src) : toU8(src));
   const b = bytes || toU8(Uint8Array.from(atob(src.slice(src.indexOf(',') + 1)), c => c.charCodeAt(0)));
   const k = sniff(b);
