@@ -2,6 +2,8 @@ name: Publish to GitHub Packages
 
 # Publishes @andojoks/folio-studio-js to GitHub Packages whenever a release is
 # published. Uses the built-in GITHUB_TOKEN, so no secret is needed.
+# (Publishing to npmjs.com is a separate manual step — it needs an NPM_TOKEN
+# repo secret from an npm account.)
 on:
   release:
     types: [published]
@@ -13,10 +15,11 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 20
+          registry-url: https://npm.pkg.github.com
       - run: npm publish --registry=https://npm.pkg.github.com
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
