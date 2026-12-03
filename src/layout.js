@@ -3,6 +3,8 @@
 // <tspan x y> runs only, so SVG and PDF renderers need no layout logic of their own.
 import { El } from './dom.js';
 import { computeStyle, length } from './style.js';
+import { FolioDocError } from './options.js';
+import { normalizeCP } from './font/registry.js';
 
 const CJK = /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFFEF\u{20000}-\u{2FFFF}]/u;
 const HYPH = new Set(['-', '\u2010', '\u2013', '\u2014']);
@@ -11,12 +13,88 @@ const first = (v, em) => v == null ? undefined : length(String(v).trim().split(/
 export const fmt = (n) => { const s = (+n).toFixed(3); return s.indexOf('.') < 0 ? s : s.replace(/0+$/, '').replace(/\.$/, ''); };
 
 export class TextLayout {
-  constructor(registry, { kerning = true } = {}) { this.fonts = registry; this.kerning = kerning; }
+  constructor(registry, { kerning = true, missingFont = 'warn' } = {}) {
+    this.fonts = registry; this.kerning = kerning;
+    /** 'error': throw when no registered font covers a character. 'warn': warn once per character and render .notdef. */
+    this.missingFont = missingFont;
+    this._wordCache = new Map();
+    this._faceCache = new Map();
+    this._warnedChars = new Set();
+  }
+  _warn(msg) {
+    if (this._warnedChars.has(msg)) return;
+    this._warnedChars.add(msg);
+    if (typeof this.onWarn === 'function') this.onWarn(msg);
+    else if (this.fonts && typeof this.fonts._warn === 'function') this.fonts._warn(msg);
+  }
 
   face(style, text) { return this.fonts.resolve(style['font-family'], style['font-weight'], style['font-style'], text); }
+
+  /** The face that renders one character (per-character fallback).
+   *  Zero-width format characters (ZWJ, variation selectors, word joiner)
+   *  ride on the primary face; every other uncovered character either
+   *  throws (missingFont 'error') or warns and renders as .notdef ('warn')
+   *  — never silently as tofu. Note: Arabic/RTL text is laid out
+   *  left-to-right in logical order with unshaped glyphs, and complex
+   *  shaping (ligatures, ZWJ emoji sequences) is unsupported: _atoms splits
+   *  text per code point, so a ZWJ emoji renders as separate glyphs. */
+  faceForChar(style, ch) {
+    const cp = ch.codePointAt(0);
+    if (cp <= 32 || cp === 160 || cp === 0x200C || cp === 0x200D || cp === 0xFE0F || cp === 0x2060) return this.face(style);
+    const key = style['font-family'] + '|' + style['font-weight'] + '|' + style['font-style'] + '|' + cp;
+    let face = this._faceCache.get(key);
+    if (face === undefined) {
+      face = this.fonts.resolveChar(style['font-family'], style['font-weight'], style['font-style'], ch);
+      if (this._faceCache.size > 5000) this._faceCache.clear();
+      this._faceCache.set(key, face);
+    }
+    if (!face) {
+      const label = `"${ch}" (U+${cp.toString(16).toUpperCase().padStart(4, '0')})`;
+      if (this.missingFont === 'error') {
+        throw new FolioDocError('missing-font', `No registered font covers character ${label} (missingFont 'error') — register a font that covers it, or use the lenient preset to fall back with a warning`);
+      }
+      this._warn(`Character ${label} is not covered by any registered font; rendering as .notdef (missingFont 'warn')`);
+      return this.face(style);
+    }
+    return face;
+  }
+
+  /** Split text into runs of characters rendered by one face each. */
+  _segments(text, style) {
+    const runs = [];
+    for (const ch of String(text)) {
+      const face = this.faceForChar(style, ch);
+      const last = runs[runs.length - 1];
+      if (last && last.face === face) last.text += ch;
+      else runs.push({ text: ch, face });
+    }
+    return runs;
+  }
+
   width(text, style) {
     const face = this.face(style, text);
-    return this.fonts.width(face, text, style['font-size'], { letterSpacing: style['letter-spacing'], wordSpacing: style['word-spacing'], kerning: this.kerning });
+    // Fast path: one face covers the whole string.
+    let single = true;
+    for (const ch of text) {
+      const cp = normalizeCP(ch.codePointAt(0));
+      if (cp > 32 && cp !== 160 && !face.font.has(cp)) { single = false; break; }
+    }
+    if (single) return this._widthCached(face, text, style);
+    // Mixed-script: measure each face-homogeneous segment with its face.
+    let w = 0;
+    for (const seg of this._segments(text, style)) w += this._widthCached(seg.face, seg.text, style);
+    return w;
+  }
+  _widthCached(face, text, style) {
+    const size = style['font-size'];
+    const key = face.id + '|' + text + '|' + size + '|' + (style['letter-spacing'] || 0) + '|' + (style['word-spacing'] || 0) + '|' + (this.kerning ? 1 : 0);
+    let w = this._wordCache.get(key);
+    if (w === undefined) {
+      w = this.fonts.width(face, text, size, { letterSpacing: style['letter-spacing'], wordSpacing: style['word-spacing'], kerning: this.kerning });
+      if (this._wordCache.size > 20000) this._wordCache.clear();
+      this._wordCache.set(key, w);
+    }
+    return w;
   }
   /** Vertical metrics in user units: ascent, descent, line height and half-leading boxes. */
   metrics(style) {
@@ -98,6 +176,7 @@ export class TextLayout {
   _line(items, style, x0, y0) {
     const runs = [], base = this.metrics(style);
     let cx = x0, cy = y0, chunk = null;
+    let lines = 0, chunkHas = false;
     const open = (x) => { chunk = { x, runs: [], pre: 0 }; };
     const close = () => {
       if (!chunk) return;
@@ -113,10 +192,15 @@ export class TextLayout {
     for (const it of items) {
       if (it.k === 'text') {
         const m = this.metrics(it.style);
-        chunk.runs.push({ text: it.text, style: it.style, src: it.src, width: this.width(it.text, it.style), y: cy + this._baselineShift(it.style, m), pre: pendingDx });
-        pendingDx = 0;
+        // Split by face so a mixed-script line renders each character
+        // with a font that covers it; each segment keeps its face.
+        for (const seg of this._segments(it.text, it.style)) {
+          chunk.runs.push({ text: seg.text, style: it.style, src: it.src, face: seg.face, width: this._widthCached(seg.face, seg.text, it.style), y: cy + this._baselineShift(it.style, m), pre: pendingDx });
+          pendingDx = 0;
+        }
+        chunkHas = true;
       } else if (it.k === 'br') {
-        close(); cy += base.lh; open(x0);
+        close(); lines++; chunkHas = false; cy += base.lh; open(x0);
       } else {
         if (it.x !== undefined || it.y !== undefined) {
           close();
@@ -129,7 +213,10 @@ export class TextLayout {
       }
     }
     close();
-    return { runs, lines: runs.length ? 1 : 0, height: base.lh, width: runs.reduce((a, r) => Math.max(a, r.x + r.width - x0), 0) };
+    if (chunkHas) lines++;
+    // Empty text used to report lines: 1 (via _block) or 0 (via _line);
+    // both now agree: no content, no lines, no height.
+    return { runs, lines, height: lines * base.lh, width: runs.reduce((a, r) => Math.max(a, r.x + r.width - x0), 0) };
   }
   _baselineShift(style, m) {
     switch (style['dominant-baseline']) {
@@ -147,6 +234,7 @@ export class TextLayout {
   // Block mode: inline-size wrapping
   _block(items, style, x0, y0, W, ws) {
     const atoms = this._atoms(items);
+    if (!atoms.length) return { runs: [], lines: 0, height: 0, width: 0, top: y0, lineInfo: [] };
     const wrap = ws !== 'nowrap' && ws !== 'pre';
     const trimLead = ws === 'normal' || ws === 'pre-line' || ws === 'nowrap';
     const lines = this._breakLines(atoms, W, wrap, trimLead, style);
@@ -160,16 +248,17 @@ export class TextLayout {
     const runs = [], outLines = [];
     let baseline = null, totalH = 0, maxW = 0;
     for (const ln of lines) {
-      // merge atoms into runs
+      // merge atoms into runs (runs that differ in face stay separate so
+      // each renders with the font that covers it)
       const lr = [];
       for (const a of ln.atoms) {
         const last = lr[lr.length - 1];
-        if (last && last.style === a.style && last.src === a.src) last.text += a.s;
-        else lr.push({ text: a.s, style: a.style, src: a.src });
+        if (last && last.style === a.style && last.src === a.src && last.face === a.face) last.text += a.s;
+        else lr.push({ text: a.s, style: a.style, src: a.src, face: a.face });
       }
       let above = lr.length ? 0 : base.above, below = lr.length ? 0 : base.below, lw = 0, nsp = 0;
       for (const r of lr) {
-        r.width = this.width(r.text, r.style); lw += r.width;
+        r.width = r.face ? this._widthCached(r.face, r.text, r.style) : this.width(r.text, r.style); lw += r.width;
         const m = this.metrics(r.style);
         above = Math.max(above, m.above); below = Math.max(below, m.below);
         for (const ch of r.text) if (ch === ' ' || ch === '\u00a0') nsp++;
@@ -193,18 +282,24 @@ export class TextLayout {
       if (it.k !== 'text') continue;
       for (const m of it.text.matchAll(/( +|\u00a0+)|([^ \u00a0]+)/g)) {
         if (m[1] !== undefined) {
-          if (m[1][0] === '\u00a0') atoms.push({ k: 'word', s: m[1], style: it.style, src: it.src, width: this.width(m[1], it.style), breakAfter: false });
-          else atoms.push({ k: 'space', s: m[1], style: it.style, src: it.src, width: this.width(m[1], it.style) });
+          const face = this.faceForChar(it.style, m[1][0]);
+          if (m[1][0] === '\u00a0') atoms.push({ k: 'word', s: m[1], style: it.style, src: it.src, face, width: this.width(m[1], it.style), breakAfter: false });
+          else atoms.push({ k: 'space', s: m[1], style: it.style, src: it.src, face, width: this.width(m[1], it.style) });
           continue;
         }
         const w = m[2], chars = [...w];
-        let piece = '';
+        let piece = '', pieceFace = null;
         const flush = (breakAfter) => {
-          if (piece) atoms.push({ k: 'word', s: piece, style: it.style, src: it.src, width: this.width(piece, it.style), breakAfter });
-          piece = '';
+          if (piece) atoms.push({ k: 'word', s: piece, style: it.style, src: it.src, face: pieceFace, width: this._widthCached(pieceFace || this.face(it.style), piece, it.style), breakAfter });
+          piece = ''; pieceFace = null;
         };
         chars.forEach((ch, i) => {
-          if (CJK.test(ch)) { flush(true); piece = ch; flush(true); return; }
+          const f = this.faceForChar(it.style, ch);
+          // Split the word when the rendering face changes, so a
+          // mixed-script word never measures/renders as one face.
+          if (piece && f !== pieceFace) flush(false);
+          if (CJK.test(ch)) { flush(true); piece = ch; pieceFace = f; flush(true); return; }
+          if (!piece) pieceFace = f;
           piece += ch;
           if (HYPH.has(ch) && i > 0 && i < chars.length - 1 && /[\p{L}\p{N}]/u.test(chars[i - 1]) && !HYPH.has(chars[i + 1])) flush(true);
         });
@@ -270,6 +365,15 @@ export function resolveTree(el, parentStyle, sheet, layout) {
 
 const STRIP = ['x', 'y', 'dx', 'dy', 'inline-size', 'text-anchor', 'dominant-baseline', 'text-align', 'rotate', 'textLength', 'lengthAdjust'];
 export function resolveText(el, style, sheet, layout) {
+  // Pre-resolved text (data-pre-resolved, emitted by textBlock pagination)
+  // already carries absolute tspans; re-laying it out would re-wrap it.
+  if (el.attrs['data-pre-resolved'] === 'true') {
+    const out = new El('text', { ...el.attrs });
+    delete out.attrs['data-pre-resolved'];
+    out.children = el.children.map(c => (typeof c === 'string' ? c : c.clone(true)));
+    out.layout = { bbox: { x: 0, y: 0, w: 0, h: 0 }, height: 0, width: 0, lines: out.els.length, top: 0 };
+    return out;
+  }
   const res = layout.layoutText(el, style, sheet);
   const out = new El('text', { ...el.attrs });
   for (const k of STRIP) delete out.attrs[k];
@@ -281,6 +385,13 @@ export function resolveText(el, style, sheet, layout) {
     for (const k of STRIP) delete t.attrs[k];
     t.attrs.x = fmt(r.x); t.attrs.y = fmt(r.y);
     if (r.ws) t.attrs['word-spacing'] = fmt(r.ws);
+    // A run rendered by a fallback face records that face, so the SVG/PDF
+    // renderers (which resolve a face per tspan) pick the same one.
+    if (r.face) {
+      t.attrs['font-family'] = `'${r.face.family}'`;
+      t.attrs['font-weight'] = String(r.face.weight);
+      t.attrs['font-style'] = r.face.style;
+    }
     if (t.attrs.style) t.attrs.style = t.attrs.style.replace(/(inline-size|text-anchor|text-align|dominant-baseline)\s*:[^;]*;?/g, '');
     t.children = [r.text];
     out.children.push(t);

@@ -12,7 +12,7 @@ const GLYPH_STRIP = new Set([...TEXT_ONLY, 'dx', 'dy']);
 
 export function exportSVG(root, { fonts, layout, textMode = 'path', embedFonts = true, pretty = false }) {
   const sheet = new StyleSheet(root);
-  const used = new Map(); // face -> true
+  const used = new Map(); // face -> Set of glyph ids used in live <text>
   let mode = textMode;
   const walk = (el, pst) => {
     if (typeof el === 'string') return el;
@@ -27,6 +27,14 @@ export function exportSVG(root, { fonts, layout, textMode = 'path', embedFonts =
   const convertText = (el, st) => {
     const tsp = el.els.filter(t => t.tag === 'tspan');
     if (mode === 'path') {
+      // A CFF font has no outlines to convert: an element using one falls
+      // back to live <text> on its own. The old code mutated the whole
+      // document's mode mid-walk, flipping every later element to text
+      // mode too.
+      for (const t of tsp) {
+        const ts = computeStyle(t, st, sheet);
+        if (layout.face(ts, t.text).font.isCFF) return convertTextLive(el, st);
+      }
       const g = new El('g', {});
       for (const k in el.attrs) if (!GLYPH_STRIP.has(k)) g.attrs[k] = el.attrs[k];
       if (g.attrs.style) g.attrs.style = g.attrs.style.split(';').filter(d => !/^\s*(font|letter|word|text|line|white)/i.test(d)).join(';') || undefined;
@@ -36,7 +44,6 @@ export function exportSVG(root, { fonts, layout, textMode = 'path', embedFonts =
       for (const t of tsp) {
         const ts = computeStyle(t, st, sheet), text = t.text;
         const face = layout.face(ts, text);
-        if (face.font.isCFF) { mode = 'text'; return convertTextLive(el, st); } // outlines unavailable
         const f = face.font, fs = ts['font-size'], k = fs / f.unitsPerEm;
         let x = +t.attrs.x, y = +t.attrs.y, d = '', prev = -1;
         const x0 = x;
@@ -72,7 +79,8 @@ export function exportSVG(root, { fonts, layout, textMode = 'path', embedFonts =
     for (const t of el.els) {
       const ts = computeStyle(t, st, sheet), text = t.text;
       const face = layout.face(ts, text);
-      used.set(face, true);
+      if (!used.has(face)) used.set(face, new Set());
+      for (const ch of text) used.get(face).add(face.font.glyphIndex(normalizeCP(ch.codePointAt(0))));
       const n = new El('tspan', { ...t.attrs });
       n.attrs['font-family'] = `'${face.family}'`; n.attrs['font-weight'] = String(face.weight); n.attrs['font-style'] = face.style;
       n.children = [text];
@@ -84,11 +92,20 @@ export function exportSVG(root, { fonts, layout, textMode = 'path', embedFonts =
   const out = walk(root, rootStyle());
   out.attrs.xmlns = 'http://www.w3.org/2000/svg';
   out.attrs['xmlns:xlink'] = 'http://www.w3.org/1999/xlink';
-  if (mode === 'text' && embedFonts && used.size) {
+  if (used.size && embedFonts) {
+    // Live <text> embeds a SUBSET of each used font (only the glyphs the
+    // document actually uses), not the whole font file: the certificate
+    // used to be 288 KB in path mode vs 1.71 MB in text mode. CFF fonts
+    // cannot be subset, so they are still embedded whole.
     let css = '';
-    for (const face of used.keys()) {
-      const mime = face.font.isCFF ? 'font/otf' : 'font/ttf', fmtName = face.font.isCFF ? 'opentype' : 'truetype';
-      css += `@font-face{font-family:'${face.family}';font-weight:${face.weight};font-style:${face.style};src:url(data:${mime};base64,${toBase64(face.bytes)}) format('${fmtName}');}`;
+    for (const [face, gids] of used) {
+      let bytes = face.bytes, mime = 'font/ttf', fmtName = 'truetype';
+      if (face.font.isCFF) { mime = 'font/otf'; fmtName = 'opentype'; }
+      else {
+        try { bytes = face.font.subset([...gids]); }
+        catch { bytes = face.bytes; } // subset failed: fall back to the whole file
+      }
+      css += `@font-face{font-family:'${face.family}';font-weight:${face.weight};font-style:${face.style};src:url(data:${mime};base64,${toBase64(bytes)}) format('${fmtName}');}`;
     }
     let defs = out.children.find(c => c instanceof El && c.tag === 'defs');
     if (!defs) { defs = new El('defs'); out.children.unshift(defs); }

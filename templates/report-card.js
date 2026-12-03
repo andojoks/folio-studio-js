@@ -1,4 +1,4 @@
-import { theme } from './_kit.js';
+import { theme, val, valV } from './_kit.js';
 
 const THEMES = {
   royal: { accent: '#1d3a8a', accent2: '#3b82f6', tint: '#eff4ff', ink: '#0f172a', muted: '#64748b', line: '#dbe3f3' },
@@ -27,9 +27,28 @@ export default {
     principalComment: 'A commendable term. Keep up the consistent effort.',
     nextTerm: 'Third term begins on April 6, 2026', teacher: 'Mrs. A. Fonkeu', principal: 'Dr. H. Okoro'
   },
+  validate(d, ctx) {
+    for (const f of ['school', 'motto', 'term', 'year', 'rank', 'attendance', 'conduct', 'teacherComment', 'principalComment', 'nextTerm', 'teacher', 'principal']) {
+      d[f] = val(d, f, { kind: 'string', required: true }, ctx);
+    }
+    d.logo = val(d, 'logo', { allowNull: true }, ctx);
+    d.student = val(d, 'student', { kind: 'object', required: true }, ctx);
+    for (const f of ['name', 'id', 'class', 'gender']) d.student[f] = val(d.student, f, { label: `student.${f}`, kind: 'string', required: true }, ctx);
+    d.student.age = val(d.student, 'age', { label: 'student.age', kind: 'number', required: true }, ctx);
+    d.subjects = val(d, 'subjects', { kind: 'array', required: true }, ctx);
+    d.subjects = d.subjects.map((s, i) => {
+      const o = typeof s === 'object' && s !== null ? s : {};
+      return {
+        name: val(o, 'name', { label: `subjects[${i}].name`, kind: 'string', required: true }, ctx),
+        ca: val(o, 'ca', { label: `subjects[${i}].ca`, kind: 'number', required: true }, ctx),
+        exam: val(o, 'exam', { label: `subjects[${i}].exam`, kind: 'number', required: true }, ctx)
+      };
+    });
+    return d;
+  },
   render(doc, d, o = {}) {
     const T = theme(THEMES, o.theme, 'royal');
-    const p = doc.addPage();
+    let p = doc.addPage();
     const W = p.width, H = p.height, L = 40, R = W - 40, CW = R - L;
     // header
     p.rect(0, 0, W, 138, { fill: p.linearGradient([T.accent, T.accent2], { angle: 110 }) });
@@ -60,9 +79,14 @@ export default {
     const subs = d.subjects.map(s => ({ ...s, total: s.ca + s.exam }));
     const rows = subs.map(s => { const g = gradeOf(s.total); return { name: s.name, ca: s.ca, exam: s.exam, total: { text: s.total, bold: true }, grade: { text: g, fill: GRADE_COL[g], color: '#fff', bold: true, align: 'center' }, remark: remark[g] }; });
     const t = p.table({ x: L, y: 262, width: CW, font: 'Poppins', fontSize: 10, padding: [9.5, 10], zebra: T.tint, border: T.line,
+      // Leave room for the bars/tiles/comments/key/footer below the table;
+      // past this limit the table paginates (auto) or is governed by
+      // onOverflow (off) instead of running off the page.
+      bottom: H - 440,
       columns: [{ key: 'name', title: 'Subject', width: '2.2*' }, { key: 'ca', title: 'CA /30', width: 62, align: 'center' }, { key: 'exam', title: 'Exam /70', width: 70, align: 'center' },
         { key: 'total', title: 'Total /100', width: 76, align: 'center' }, { key: 'grade', title: 'Grade', width: 56, align: 'center' }, { key: 'remark', title: 'Remark', width: '1*' }],
       rows, headerStyle: { fill: T.accent, fontSize: 9 } });
+    p = t.page; // the table may have paginated: keep drawing on its last page
     // bars + tiles
     const avg = subs.reduce((a, s) => a + s.total, 0) / subs.length;
     let y = t.y + 22;

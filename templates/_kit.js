@@ -1,4 +1,15 @@
 // Small helpers shared by the bundled templates.
+import { cleanValue } from '../src/data.js';
+
+/** Validate/coerce one data value (strict throws, lenient coerces + warns).
+ *  `ctx` is { mode, doc } as passed to a template's validate().
+ *  `opts.label` overrides the field name shown in errors (for nested
+ *  fields, e.g. key 'name' with label 'student.name'). */
+export const valV = (v, field, opts, ctx) =>
+  cleanValue(v, { ...opts, field: opts.label || field, mode: ctx.mode, warn: (m) => ctx.doc.warn(m) });
+/** Validate/coerce one field of an object. */
+export const val = (obj, field, opts, ctx) => valV(obj[field], field, opts, ctx);
+
 export const initials = (s) => String(s).split(/\s+/).filter(Boolean).slice(0, 3).map(w => w[0].toUpperCase()).join('');
 export function theme(themes, opt, fallback) {
   const base = themes[typeof opt === 'string' ? opt : fallback] || themes[fallback];

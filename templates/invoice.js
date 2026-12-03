@@ -1,4 +1,4 @@
-import { theme, money } from './_kit.js';
+import { theme, money, val, valV } from './_kit.js';
 
 const THEMES = {
   teal: { accent: '#0f766e', accent2: '#14b8a6', tint: '#ecfdf5', ink: '#0f172a', muted: '#64748b' },
@@ -26,9 +26,36 @@ export default {
     notes: 'Payment is due within 30 days. Bank transfer details are listed below; please quote the invoice number as reference. Thank you for your business!',
     payment: ['Bank: Example Commercial Bank', 'Account name: Savanna Digital Studio', 'IBAN: CM00 0000 0000 0000 0000 0000']
   },
+  validate(d, ctx) {
+    for (const f of ['company', 'number', 'issued', 'due', 'status', 'currency', 'notes']) {
+      d[f] = val(d, f, { kind: 'string', required: true }, ctx);
+    }
+    d.logo = val(d, 'logo', { allowNull: true }, ctx);
+    d.companyLines = val(d, 'companyLines', { kind: 'array', required: true }, ctx)
+      .map((c, i) => valV(c, `companyLines[${i}]`, { kind: 'string', required: true }, ctx));
+    d.billTo = val(d, 'billTo', { kind: 'object', required: true }, ctx);
+    d.billTo.name = val(d.billTo, 'name', { label: 'billTo.name', kind: 'string', required: true }, ctx);
+    d.billTo.lines = val(d.billTo, 'lines', { label: 'billTo.lines', kind: 'array', required: true }, ctx)
+      .map((l, i) => valV(l, `billTo.lines[${i}]`, { kind: 'string', required: true }, ctx));
+    d.payment = val(d, 'payment', { kind: 'array', required: true }, ctx)
+      .map((l, i) => valV(l, `payment[${i}]`, { kind: 'string', required: true }, ctx));
+    d.taxRate = val(d, 'taxRate', { kind: 'number', required: true }, ctx);
+    d.discount = val(d, 'discount', { kind: 'number' }, ctx);
+    // A null items list used to throw a raw TypeError reading 'map' of null.
+    d.items = val(d, 'items', { kind: 'array', required: true }, ctx);
+    d.items = d.items.map((it, i) => {
+      const o = typeof it === 'object' && it !== null ? it : {};
+      return {
+        desc: val(o, 'desc', { label: `items[${i}].desc`, kind: 'string', required: true }, ctx),
+        qty: val(o, 'qty', { label: `items[${i}].qty`, kind: 'number', required: true }, ctx),
+        rate: val(o, 'rate', { label: `items[${i}].rate`, kind: 'number', required: true }, ctx)
+      };
+    });
+    return d;
+  },
   render(doc, d, o = {}) {
     const T = theme(THEMES, o.theme, 'teal');
-    const p = doc.addPage();
+    let p = doc.addPage();
     const W = p.width, H = p.height, L = 56, R = W - 56;
     p.rect(0, 0, W, 190, { fill: p.linearGradient([T.accent, T.accent2], { angle: 120 }) });
     p.circle(W - 40, 20, 150, { fill: '#fff', opacity: 0.07 });
@@ -56,8 +83,12 @@ export default {
     const cur = d.currency;
     const rows = d.items.map(it => ({ desc: it.desc, qty: it.qty, rate: money(it.rate, cur), amt: money(it.qty * it.rate, cur) }));
     const t = p.table({ x: L, y: 372, width: R - L, font: 'Poppins', fontSize: 10.5, padding: [10, 10],
+      // Leave room for the totals/notes below; past this the table
+      // paginates (auto) or is governed by onOverflow (off).
+      bottom: H - 210,
       columns: [{ key: 'desc', title: 'Description', width: '1*' }, { key: 'qty', title: 'Qty', width: 50, align: 'center' }, { key: 'rate', title: 'Rate', width: 90, align: 'right' }, { key: 'amt', title: 'Amount', width: 100, align: 'right', style: { bold: true } }],
       rows, headerStyle: { fill: T.accent, color: '#fff', fontSize: 9.5 }, zebra: T.tint, border: '#e2e8f0', outer: false });
+    p = t.page; // the table may have paginated: totals/notes go on its last page
     // totals
     const sub = d.items.reduce((a, it) => a + it.qty * it.rate, 0), disc = d.discount || 0, tax = (sub - disc) * (d.taxRate || 0), total = sub - disc + tax;
     let ty = t.y + 22; const tx = R - 230;

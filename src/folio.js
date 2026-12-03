@@ -3,13 +3,16 @@
 import { FontRegistry } from './font/registry.js';
 import { TextLayout, resolveTree } from './layout.js';
 import { StyleSheet, rootStyle, length } from './style.js';
-import { parseXML } from './dom.js';
+import { parseXML, sanitizeTree, namespaceIds } from './dom.js';
 import { Page } from './builder.js';
 import { PDFRenderer } from './render/pdf.js';
 import { exportSVG } from './render/svg.js';
 import { bindTemplate } from './bind.js';
 import { nodeModule } from './util/bytes.js';
 import { templates } from '../templates/index.js';
+import { resolveDocOptions, overflowError, validationError } from './options.js';
+import { deepMerge } from './data.js';
+import { Spec } from './spec.js';
 
 const mm = (v) => v * 96 / 25.4;
 /** Page sizes in CSS px (96 dpi). A4 = 793.7 x 1122.5. */
@@ -21,9 +24,20 @@ export const SIZES = {
 };
 
 function normMargin(m = 48) {
-  if (typeof m === 'number') return { top: m, right: m, bottom: m, left: m };
-  if (Array.isArray(m)) return m.length === 2 ? { top: m[0], right: m[1], bottom: m[0], left: m[1] } : { top: m[0], right: m[1], bottom: m[2], left: m[3] };
-  return { top: 0, right: 0, bottom: 0, left: 0, ...m };
+  const bad = () => { throw validationError(`margin must be a number, a [topBottom, leftRight] or [top, right, bottom, left] array, or an object with numeric top/right/bottom/left — got ${JSON.stringify(m)}`); };
+  if (typeof m === 'number') {
+    if (!Number.isFinite(m)) bad();
+    return { top: m, right: m, bottom: m, left: m };
+  }
+  if (Array.isArray(m)) {
+    if (!((m.length === 2 || m.length === 4) && m.every(v => Number.isFinite(v)))) bad();
+    return m.length === 2 ? { top: m[0], right: m[1], bottom: m[0], left: m[1] } : { top: m[0], right: m[1], bottom: m[2], left: m[3] };
+  }
+  if (m && typeof m === 'object') {
+    for (const k of ['top', 'right', 'bottom', 'left']) if (m[k] !== undefined && !Number.isFinite(m[k])) bad();
+    return { top: 0, right: 0, bottom: 0, left: 0, ...m };
+  }
+  bad();
 }
 
 // Sequence number for Folio documents in this runtime. Gradient / pattern /
@@ -45,17 +59,63 @@ export class Folio {
    * @param {boolean} [o.kerning=true]
    * @param {boolean} [o.defaultFonts]         Register the bundled fonts (Node only)
    * @param {string} [o.title|author|subject|keywords]  PDF metadata
+   * @param {'strict'|'lenient'|'single-page'|'draft'} [o.preset='strict']  Document preset (see README)
+   * @param {'auto'|'off'} [o.pagination]      Overrides the preset
+   * @param {'error'|'warn'|'clip'} [o.onOverflow]  What happens when content exceeds a page and pagination is off
+   * @param {'strict'|'lenient'} [o.validation]  Template-data validation strictness
+   * @param {'error'|'warn'} [o.missingFont]   What happens when a requested font is not registered
+   * @param {number} [o.maxTextLength]         Optional size guard: textBlock content longer than this throws
    */
   constructor(o = {}) {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) throw validationError(`Folio options must be an object, got ${o === null ? 'null' : Array.isArray(o) ? 'an array' : typeof o}`);
+    if (o.fontRegistry !== undefined && (!o.fontRegistry || typeof o.fontRegistry !== 'object' || !Array.isArray(o.fontRegistry.faces) || typeof o.fontRegistry.resolve !== 'function')) {
+      throw validationError('Folio option fontRegistry must be a FontRegistry instance');
+    }
+    if (o.defaults !== undefined && (typeof o.defaults !== 'object' || o.defaults === null || Array.isArray(o.defaults))) throw validationError('Folio option defaults must be an object');
+    if (o.maxTextLength !== undefined && !(Number.isFinite(o.maxTextLength) && o.maxTextLength > 0)) throw validationError(`Folio option maxTextLength must be a positive number, got ${JSON.stringify(o.maxTextLength)}`);
     this.options = o;
-    this.fonts = o.fontRegistry || new FontRegistry();   // pass a shared registry to avoid re-parsing fonts per document
-    this.layout = new TextLayout(this.fonts, { kerning: o.kerning !== false });
+    // Effective document options: the preset, the project's stored
+    // docOptions, then the explicit option keys — in that priority order.
+    const picked = {};
+    for (const k of ['preset', 'pagination', 'onOverflow', 'validation', 'missingFont']) if (o[k] !== undefined) picked[k] = o[k];
+    this.docOptions = resolveDocOptions(o, picked);
+    /** Non-fatal warnings collected during build/export (lenient coercions, missing-font fallbacks, overflows with onOverflow 'warn'). */
+    this.warnings = [];
+    /** True once content overflowed a page with onOverflow 'warn'/'clip'. */
+    this.overflowed = false;
+    this.fonts = o.fontRegistry || new FontRegistry({ missingFont: this.docOptions.missingFont });
+    this.fonts.missingFont = this.docOptions.missingFont;
+    this.fonts.onWarn = (m) => this.warn(m);
+    this.layout = new TextLayout(this.fonts, { kerning: o.kerning !== false, missingFont: this.docOptions.missingFont });
+    this.layout.onWarn = (m) => this.warn(m);
     this.defaults = { fontFamily: 'sans-serif', fontSize: 14, color: '#1a1a1a', lineHeight: 1.35, ...(o.defaults || {}) };
+    if (!(Number.isFinite(this.defaults.fontSize) && this.defaults.fontSize > 0)) throw validationError(`Folio option defaults.fontSize must be a positive number, got ${JSON.stringify(this.defaults.fontSize)}`);
     this.info = { title: o.title, author: o.author, subject: o.subject, keywords: o.keywords, creator: o.creator };
     this.pages = [];
     this._id = 0;
     this._docId = ++docSeq;
     if (o.defaultFonts && !this.fonts.faces.length) this.useDefaultFonts();
+  }
+  /** Record a non-fatal warning (deduplicated). */
+  warn(message) {
+    if (!this.warnings.includes(message)) this.warnings.push(message);
+    return this;
+  }
+  /**
+   * The overflow decision for content that exceeds a page when pagination
+   * is off (or for a single unbreakable element even with pagination on).
+   * 'error' throws a FolioDocError (code 'overflow'); 'warn' marks the
+   * document overflowed, records a warning and returns 'truncate'
+   * (render what fits); 'clip' silently returns 'truncate'.
+   */
+  _overflowAction(what, detail) {
+    const o = this.docOptions;
+    if (o.onOverflow === 'error') {
+      throw overflowError(`${what} exceeds the page (${detail}) with pagination '${o.pagination}' and onOverflow 'error' — enable auto-pagination, use the lenient/draft preset, or shrink the content`);
+    }
+    this.overflowed = true;
+    if (o.onOverflow === 'warn') this.warn(`${what} exceeds the page (${detail}); rendered what fits`);
+    return 'truncate';
   }
   static get sizes() { return SIZES; }
   static mm(v) { return mm(v); }
@@ -111,24 +171,39 @@ export class Folio {
   // ---- pages --------------------------------------------------------------------------------------
   /** Add a blank page. Options override the document-level size/orientation/margin/background. */
   addPage(o = {}) {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) throw validationError(`addPage options must be an object, got ${o === null ? 'null' : Array.isArray(o) ? 'an array' : typeof o}`);
+    if (o.orientation !== undefined && o.orientation !== 'portrait' && o.orientation !== 'landscape') throw validationError(`addPage orientation must be 'portrait' or 'landscape', got ${JSON.stringify(o.orientation)}`);
     const opt = { ...this.options, ...o };
     let size = opt.size ?? 'A4', w, h;
-    if (typeof size === 'string') { if (!SIZES[size]) throw new Error(`Unknown page size "${size}". Known: ${Object.keys(SIZES).join(', ')}`); [w, h] = SIZES[size]; }
-    else if (Array.isArray(size)) [w, h] = size;
-    else ({ width: w, height: h } = size);
+    if (typeof size === 'string') { if (!SIZES[size]) throw validationError(`Unknown page size "${size}". Known: ${Object.keys(SIZES).join(', ')}`); [w, h] = SIZES[size]; }
+    else if (Array.isArray(size)) {
+      if (size.length !== 2 || !size.every(v => Number.isFinite(v) && v > 0)) throw validationError(`addPage size array must be [width, height] with two positive numbers, got ${JSON.stringify(size)}`);
+      [w, h] = size;
+    }
+    else if (size && typeof size === 'object') {
+      ({ width: w, height: h } = size);
+      if (!(Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0)) throw validationError(`addPage size object must have positive numeric width and height, got ${JSON.stringify(size)}`);
+    }
+    else throw validationError(`addPage size must be a size name, a [width, height] array, or a {width, height} object — got ${JSON.stringify(size)}`);
     if (opt.orientation === 'landscape' && w < h) [w, h] = [h, w];
     if (opt.orientation === 'portrait' && w > h) [w, h] = [h, w];
     const page = new Page(this, { width: w, height: h, margin: normMargin(opt.margin), background: opt.background });
     this.pages.push(page);
     return page;
   }
-  /** Add a page from SVG markup. With `data`, {{placeholders}} / {{#each}} / {{#if}} blocks are filled in first. */
+  /** Add a page from SVG markup. With `data`, {{placeholders}} / {{#each}} / {{#if}} blocks are filled in first.
+   *  Imported SVG is sanitised (no <script>, no on* attributes, no
+   *  javascript: URIs) and its ids are namespaced per document. */
   addSVGPage(svg, data) {
+    if (typeof svg !== 'string') throw validationError(`addSVGPage markup must be a string, got ${svg === null ? 'null' : typeof svg}`);
     const root = parseXML(data ? bindTemplate(svg, data) : svg);
-    if (root.tag !== 'svg') throw new Error('Root element must be <svg>');
+    sanitizeTree(root);
+    namespaceIds(root, this._uid('imp'));
+    if (root.tag !== 'svg') throw validationError('Root element must be <svg>');
     const vb = root.attrs.viewBox ? root.attrs.viewBox.trim().split(/[\s,]+/).map(Number) : null;
     const width = root.attrs.width ? length(root.attrs.width, { percentOf: vb ? vb[2] : 794 }) : vb ? vb[2] : 794;
     const height = root.attrs.height ? length(root.attrs.height, { percentOf: vb ? vb[3] : 1123 }) : vb ? vb[3] : 1123;
+    if (!(Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0)) throw validationError(`addSVGPage could not determine a positive page size from the SVG (width ${JSON.stringify(root.attrs.width)}, height ${JSON.stringify(root.attrs.height)})`);
     root.attrs.xmlns = 'http://www.w3.org/2000/svg';
     const page = new Page(this, { width, height, margin: normMargin(this.options.margin), root });
     this.pages.push(page);
@@ -142,8 +217,14 @@ export class Folio {
 
   // ---- export ---------------------------------------------------------------------------------------
   _resolved(page) {
+    // Resolved trees are cached per page and reused while the page version
+    // is unchanged (P1-16: toSVG/toPDF used to re-lay out every page on
+    // every export). Any mutation bumps the version via Page._bump().
+    if (page._resolvedCache && page._resolvedCache.version === page._version) return page._resolvedCache.tree;
     const tree = page.tree();
-    return resolveTree(tree, rootStyle(), new StyleSheet(tree), this.layout);
+    const resolved = resolveTree(tree, rootStyle(), new StyleSheet(tree), this.layout);
+    page._resolvedCache = { version: page._version, tree: resolved };
+    return resolved;
   }
   /**
    * Export one page as an SVG string.
@@ -179,20 +260,48 @@ export class Folio {
 
   // ---- templates ------------------------------------------------------------------------------------
   /** Register (or override) a template: { title, description, sample, size?, render(doc, data, options) }. */
-  static registerTemplate(name, def) { templates[name] = def; }
+  static registerTemplate(name, def) {
+    if (typeof name !== 'string' || !name) throw validationError(`registerTemplate name must be a non-empty string, got ${JSON.stringify(name)}`);
+    if (!def || typeof def !== 'object' || Array.isArray(def)) throw validationError(`registerTemplate("${name}") definition must be an object with a render(doc, data, options) function`);
+    if (typeof def.render !== 'function') throw validationError(`registerTemplate("${name}") must provide a render(doc, data, options) function (got ${typeof def.render})`);
+    if (def.sample !== undefined && (typeof def.sample !== 'object' || def.sample === null || Array.isArray(def.sample))) throw validationError(`registerTemplate("${name}") sample must be an object`);
+    if (def.title !== undefined && typeof def.title !== 'string') throw validationError(`registerTemplate("${name}") title must be a string`);
+    templates[name] = def;
+  }
   static get templates() { return Object.entries(templates).map(([name, t]) => ({ name, title: t.title, description: t.description })); }
   static template(name) { if (!templates[name]) throw new Error(`Unknown template "${name}". Available: ${Object.keys(templates).join(', ')}`); return templates[name]; }
   /**
    * Render a library template to a new document.
    * @param {string} name   e.g. 'certificate', 'letter', 'report-card', 'transcript', 'invoice'
-   * @param {object} [data] Overrides merged over the template's sample data
+   * @param {object} [data] Overrides deep-merged over the template's sample data (nested objects merge key by key)
    * @param {object} [options] Folio constructor options (size, margin, title...) plus template options (theme, ...)
+   *   and document options (preset, pagination, onOverflow, validation, missingFont).
+   *   Data is validated at render time: in 'strict' mode (the default) a
+   *   missing required field, a null/NaN value, a bad grade code or a bad
+   *   array throws a FolioDocError naming the field; in 'lenient' mode the
+   *   value is coerced and a warning is recorded on doc.warnings.
    */
   static fromTemplate(name, data = {}, options = {}) {
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) throw validationError(`fromTemplate data must be an object, got ${data === null ? 'null' : Array.isArray(data) ? 'an array' : typeof data}`);
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) throw validationError(`fromTemplate options must be an object, got ${options === null ? 'null' : Array.isArray(options) ? 'an array' : typeof options}`);
     const t = Folio.template(name);
     const doc = new Folio({ ...(t.docOptions || {}), defaultFonts: options.fonts !== false, ...options });
-    t.render(doc, { ...t.sample, ...data }, options);
+    // Deep merge: a partial nested override such as { student: { name: 'X' } }
+    // used to replace the whole student object, rendering "undefined" for
+    // id/class/age/gender. Arrays still replace wholesale.
+    const merged = deepMerge(t.sample || {}, data);
+    const clean = t.validate ? t.validate(merged, { mode: doc.docOptions.validation, doc }) : merged;
+    t.render(doc, clean, options);
     return doc;
+  }
+
+  /**
+   * Build a document from a designer project spec (see src/spec.js — the
+   * JS port of PHP Spec::buildDoc and the builder's model.js buildDoc).
+   * Returns { doc, measured }.
+   */
+  static fromSpec(project, data = {}, options = {}) {
+    return Spec.buildDoc(project, data, { ...options, folioClass: Folio });
   }
 }
 export default Folio;

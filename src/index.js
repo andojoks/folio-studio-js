@@ -1,7 +1,15 @@
 export { Folio, Folio as default, SIZES } from './folio.js';
-export { Page, Canvas, Layer } from './builder.js';
+export { Page, Canvas, Layer, toDataURI, imageSize, validateHref } from './builder.js';
 export { FontRegistry } from './font/registry.js';
 export { TTFont } from './font/ttf.js';
 export { bindTemplate, FILTERS } from './bind.js';
-export { El, parseXML } from './dom.js';
+export { El, parseXML, serialize, sanitizeTree, namespaceIds, escapeText, escapeAttr } from './dom.js';
 export { toBase64, fromBase64 } from './util/bytes.js';
+export { TextLayout, resolveTree, resolveText } from './layout.js';
+export { StyleSheet, computeStyle, rootStyle, length } from './style.js';
+export { exportSVG } from './render/svg.js';
+export { PDFRenderer, isSafeLink } from './render/pdf.js';
+export { drawTable } from './table.js';
+export { Spec, buildDoc, newProject, newPage, newElement, getPath, bindText } from './spec.js';
+export { DOC_PRESETS, PRESET_NAMES, DEFAULT_PRESET, FolioDocError, resolveDocOptions } from './options.js';
+export { deepMerge } from './data.js';

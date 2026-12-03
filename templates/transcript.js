@@ -1,4 +1,5 @@
-import { theme, goldGradient, starPoints } from './_kit.js';
+import { theme, goldGradient, starPoints, val, valV } from './_kit.js';
+import { FolioDocError } from '../src/options.js';
 
 const THEMES = {
   ink: { accent: '#1f2a44', accent2: '#8a6d3b', tint: '#f5f2ea', line: '#d8d2c2', ink: '#1a1a1a', muted: '#6b7280' },
@@ -32,6 +33,56 @@ export default {
       { name: 'Spring 2025', courses: [['CSC402', 'Capstone Project II', 4, 'A'], ['CSC440', 'Data Engineering', 3, 'A'], ['CSC450', 'Professional Practice', 2, 'A'], ['HUM401', 'Entrepreneurship', 3, 'A-']] }
     ],
     registrar: 'Dr. Paul Etoundi', docId: 'TR-2025-004117', issued: 'July 2, 2025'
+  },
+  validate(d, ctx) {
+    for (const f of ['institution', 'office', 'address', 'registrar', 'docId', 'issued']) {
+      d[f] = val(d, f, { kind: 'string', required: true }, ctx);
+    }
+    for (const f of ['logo', 'sealImage', 'registrarSignatureImage']) d[f] = val(d, f, { allowNull: true }, ctx);
+    d.student = val(d, 'student', { kind: 'object', required: true }, ctx);
+    for (const f of ['name', 'id', 'dob', 'program', 'admitted', 'graduated', 'degree']) {
+      d.student[f] = val(d.student, f, { label: `student.${f}`, kind: 'string', required: true }, ctx);
+    }
+    d.semesters = val(d, 'semesters', { kind: 'array', required: true }, ctx);
+    if (!d.semesters.length) {
+      // An empty list used to render "NaN / 4.00" as the GPA (0/0).
+      if (ctx.mode === 'strict') throw new FolioDocError('validation', 'Template data field "semesters" must be a non-empty array (validation \'strict\')');
+      ctx.doc.warn('Transcript has no semesters; the GPA is shown as 0.00 / 4.00');
+    }
+    d.semesters = d.semesters.map((s, i) => {
+      const o = typeof s === 'object' && s !== null ? s : {};
+      const name = val(o, 'name', { label: `semesters[${i}].name`, kind: 'string', required: true }, ctx);
+      let courses = val(o, 'courses', { label: `semesters[${i}].courses`, kind: 'array', required: true }, ctx);
+      courses = courses.map((c, j) => {
+        if (!Array.isArray(c) || c.length !== 4) {
+          if (ctx.mode === 'strict') throw new FolioDocError('validation', `Template data field "semesters[${i}].courses[${j}]" must be [code, title, credits, grade]`);
+          ctx.doc.warn(`Transcript course semesters[${i}].courses[${j}] is not [code, title, credits, grade]; dropped`);
+          return null;
+        }
+        const [code, title, cr, g] = c;
+        const credits = valV(cr, `semesters[${i}].courses[${j}] credits`, { kind: 'number', required: true }, ctx);
+        if (credits <= 0) {
+          // A zero-credit semester used to render NaN GPAs (division by 0).
+          if (ctx.mode === 'strict') throw new FolioDocError('validation', `Template data field "semesters[${i}].courses[${j}]" has ${credits} credits; credits must be positive (validation 'strict')`);
+          ctx.doc.warn(`Transcript course ${code} has ${credits} credits; excluded from GPA totals`);
+          return [valV(code, `semesters[${i}].courses[${j}] code`, { kind: 'string', required: true }, ctx),
+            valV(title, `semesters[${i}].courses[${j}] title`, { kind: 'string', required: true }, ctx), 0,
+            valV(g, `semesters[${i}].courses[${j}] grade`, { kind: 'string', required: true }, ctx)];
+        }
+        const grade = valV(g, `semesters[${i}].courses[${j}] grade`, { kind: 'string', required: true }, ctx);
+        if (!(grade in POINTS)) {
+          // An unknown grade ('Z') used to render NaN GPAs.
+          if (ctx.mode === 'strict') throw new FolioDocError('validation', `Template data field "semesters[${i}].courses[${j}]" has unknown grade code "${grade}" (expected one of ${Object.keys(POINTS).join(', ')}) (validation 'strict')`);
+          ctx.doc.warn(`Transcript course ${code} has unknown grade "${grade}"; excluded from GPA totals`);
+          return [valV(code, `semesters[${i}].courses[${j}] code`, { kind: 'string', required: true }, ctx),
+            valV(title, `semesters[${i}].courses[${j}] title`, { kind: 'string', required: true }, ctx), 0, grade];
+        }
+        return [valV(code, `semesters[${i}].courses[${j}] code`, { kind: 'string', required: true }, ctx),
+          valV(title, `semesters[${i}].courses[${j}] title`, { kind: 'string', required: true }, ctx), credits, grade];
+      }).filter(Boolean);
+      return { name, courses };
+    });
+    return d;
   },
   render(doc, d, o = {}) {
     const T = theme(THEMES, o.theme, 'ink');
@@ -73,18 +124,29 @@ export default {
     for (const s of d.semesters) {
       rows.push({ _span: s.name, _fill: T.accent, _style: { color: '#fff', fontSize: 10, letterSpacing: 1 } });
       let c = 0, pts = 0;
-      s.courses.forEach(([code, title, cr, g]) => { c += cr; pts += cr * POINTS[g]; rows.push([code, title, cr, g, (cr * POINTS[g]).toFixed(1)]); });
+      s.courses.forEach(([code, title, cr, g]) => { const gp = POINTS[g] ?? 0; c += cr; pts += cr * gp; rows.push([code, title, cr, g, (cr * gp).toFixed(1)]); });
       totCredits += c; totPoints += pts;
-      rows.push({ _fill: T.tint, _style: { bold: true, fontSize: 9 }, ...Object.fromEntries([['0', ''], ['1', `Semester GPA ${(pts / c).toFixed(2)}`], ['2', c], ['3', ''], ['4', pts.toFixed(1)]]) });
-      rows[rows.length - 1] = Object.assign(['', `Semester GPA: ${(pts / c).toFixed(2)}    ·    Cumulative: ${(totPoints / totCredits).toFixed(2)}`, c, '', pts.toFixed(1)], { _fill: T.tint, _style: { bold: true, fontSize: 9, color: T.accent } });
+      const semGpa = c > 0 ? (pts / c).toFixed(2) : '—';
+      const cumGpa = totCredits > 0 ? (totPoints / totCredits).toFixed(2) : '—';
+      rows.push({ _fill: T.tint, _style: { bold: true, fontSize: 9 }, ...Object.fromEntries([['0', ''], ['1', `Semester GPA ${semGpa}`], ['2', c], ['3', ''], ['4', pts.toFixed(1)]]) });
+      rows[rows.length - 1] = Object.assign(['', `Semester GPA: ${semGpa}    ·    Cumulative: ${cumGpa}`, c, '', pts.toFixed(1)], { _fill: T.tint, _style: { bold: true, fontSize: 9, color: T.accent } });
     }
     const res = page.table({ x: L, y, width, bottom, font: 'Poppins', fontSize: 9.5, padding: [5.5, 8], border: T.line, outer: false, headerStyle: { fill: T.ink, fontSize: 8.5 },
       columns: [{ key: 0, title: 'Code', width: 70 }, { key: 1, title: 'Course title', width: '1*' }, { key: 2, title: 'Credits', width: 56, align: 'center' }, { key: 3, title: 'Grade', width: 50, align: 'center' }, { key: 4, title: 'Points', width: 56, align: 'center' }],
       rows, onOverflow: () => { const yy = newPage(false); return { page, y: yy }; } });
     page = res.page; y = res.y + 22;
     // summary on the last page
-    if (y + 190 > page.height - 40) { y = newPage(false); }
-    const gpa = totPoints / totCredits;
+    let summaryFits = true;
+    if (y + 190 > page.height - 40) {
+      if (doc.docOptions.pagination === 'off') {
+        // No fresh page to move to: governed by onOverflow ('error' throws
+        // here; 'warn'/'clip' skip the summary and render what fits).
+        doc._overflowAction('Transcript summary', `needs ${Math.round(y + 190)}px on a ${page.height}px page`);
+        summaryFits = false;
+      } else y = newPage(false);
+    }
+    const gpa = totCredits > 0 ? totPoints / totCredits : 0;
+    if (summaryFits) {
     const cum = [['CREDITS EARNED', String(totCredits)], ['CUMULATIVE GPA', gpa.toFixed(2) + ' / 4.00'], ['CLASSIFICATION', gpa >= 3.6 ? 'First Class' : gpa >= 3.0 ? 'Second Class' : 'Pass']];
     cum.forEach(([k, v], i) => {
       const w = (width - 24) / 3, x = L + i * (w + 12);
@@ -104,6 +166,7 @@ export default {
     page.line(L, y + 76, L + 200, y + 76, { stroke: T.ink, strokeWidth: 0.8 });
     page.text(`${d.registrar}, University Registrar`, L, y + 92, { font: 'Poppins', size: 9, color: T.muted });
     page.text(`Issued ${d.issued}`, L, y + 106, { font: 'Poppins', size: 9, color: T.muted });
+    }
     // footers with page numbers
     doc.eachPage((p, i, n) => {
       const f = p.layer('footer', { order: 50 });

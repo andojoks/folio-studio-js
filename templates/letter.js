@@ -1,4 +1,4 @@
-import { theme } from './_kit.js';
+import { theme, val, valV } from './_kit.js';
 
 const THEMES = {
   classic: { accent: '#1f3a5f', accent2: '#c8a24a', text: '#262626', muted: '#6b7280' },
@@ -30,9 +30,27 @@ export default {
     enclosures: 'Enclosures: Enrolment form, fee schedule, school calendar',
     footer: 'Northfield Academy · Registered institution No. 0417 · www.northfield.example'
   },
+  validate(d, ctx) {
+    for (const f of ['org', 'tagline', 'date', 'reference', 'subject', 'salutation', 'closing', 'signer', 'signerTitle', 'footer']) {
+      d[f] = val(d, f, { kind: 'string', required: true }, ctx);
+    }
+    d.enclosures = val(d, 'enclosures', { kind: 'string' }, ctx);
+    d.signature = val(d, 'signature', { kind: 'string' }, ctx);
+    d.logo = val(d, 'logo', { allowNull: true }, ctx);
+    d.signatureImage = val(d, 'signatureImage', { allowNull: true }, ctx);
+    // A null recipient / paragraphs used to throw a raw TypeError inside
+    // render (reading 'forEach'/'map' of null).
+    d.contact = val(d, 'contact', { kind: 'array', required: true }, ctx)
+      .map((c, i) => valV(c, `contact[${i}]`, { kind: 'string', required: true }, ctx));
+    d.recipient = val(d, 'recipient', { kind: 'array', required: true }, ctx)
+      .map((r, i) => valV(r, `recipient[${i}]`, { kind: 'string', required: true }, ctx));
+    d.paragraphs = val(d, 'paragraphs', { kind: 'array', required: true }, ctx)
+      .map((para, i) => valV(para, `paragraphs[${i}]`, { kind: 'string', required: true }, ctx));
+    return d;
+  },
   render(doc, d, o = {}) {
     const T = theme(THEMES, o.theme, 'classic');
-    const p = doc.addPage();
+    let p = doc.addPage();
     const W = p.width, H = p.height, L = 72, R = W - 72;
     p.rect(0, 0, W, 14, { fill: p.linearGradient([T.accent, T.accent, T.accent2], { angle: 90 }) });
     // letterhead — a logo image sits left of the organisation name when set
@@ -50,12 +68,14 @@ export default {
     p.text(d.reference, L, y + 6, { font: 'Poppins', size: 9.5, color: T.muted });
     y += 40;
     const sub = p.textBlock(d.subject, { x: L, y, width: R - L, font: 'Playfair Display', bold: true, size: 15.5, color: T.accent, lineHeight: 1.3 });
+    p = sub.page; // a long subject/body can paginate: keep drawing on the last page used
     p.line(L, sub.bottom + 8, L + 60, sub.bottom + 8, { stroke: T.accent2, strokeWidth: 2 });
     y = sub.bottom + 32;
     p.text(d.salutation, L, y, { font: 'Lora', size: 12.5, color: T.text });
     y += 18;
     for (const para of d.paragraphs) {
       const t = p.textBlock(para, { x: L, y, width: R - L, font: 'Lora', size: 12.5, lineHeight: 1.6, align: 'justify', color: T.text });
+      p = t.page;
       y = t.bottom + 12;
     }
     y += 14;

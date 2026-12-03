@@ -1,4 +1,5 @@
-import { theme, goldGradient, starPoints, initials } from './_kit.js';
+import { theme, goldGradient, starPoints, initials, val } from './_kit.js';
+import { FolioDocError } from '../src/options.js';
 
 const THEMES = {
   navy: { paper: '#fdfaf0', ink: '#1b2a49', accent: '#1b2a49', soft: '#e8dfc2', edge: '#e6d9a8', ribbon: '#8c1c2b' },
@@ -28,6 +29,36 @@ export default {
     date: 'June 14, 2026',
     certificateNo: 'NAS-2026-00417',
     signatories: [{ name: 'Dr. Helena Okoro', role: 'Principal', signature: 'Helena Okoro', signatureImage: null }, { name: 'Prof. Daniel Mbeki', role: 'Head of Mathematics', signature: 'D. Mbeki', signatureImage: null }]
+  },
+  validate(d, ctx) {
+    for (const f of ['organization', 'title', 'subtitle', 'presentedTo', 'recipient', 'reason', 'date', 'certificateNo']) {
+      d[f] = val(d, f, { kind: 'string', required: true }, ctx);
+    }
+    // Image slots: null means "no image" and never throws.
+    for (const f of ['logo', 'sealImage']) d[f] = val(d, f, { allowNull: true }, ctx);
+    d.signatories = val(d, 'signatories', { kind: 'array', required: true }, ctx);
+    d.signatories = d.signatories.map((s, i) => {
+      const o = typeof s === 'object' && s !== null ? s : {};
+      return {
+        name: val(o, 'name', { label: `signatories[${i}].name`, kind: 'string', required: true }, ctx),
+        role: val(o, 'role', { label: `signatories[${i}].role`, kind: 'string', required: true }, ctx),
+        signature: val(o, 'signature', { label: `signatories[${i}].signature`, kind: 'string' }, ctx),
+        signatureImage: val(o, 'signatureImage', { label: `signatories[${i}].signatureImage`, allowNull: true }, ctx)
+      };
+    });
+    // The old code silently dropped every signatory past the second
+    // (sigs.slice(0, 2)). Up to four now render, spread across the page;
+    // more than that does not fit the layout.
+    if (d.signatories.length > 4) {
+      if (ctx.mode === 'strict') throw new FolioDocError('validation', `Template data field "signatories" has ${d.signatories.length} entries; at most 4 fit on a certificate (validation 'strict')`);
+      ctx.doc.warn(`Certificate has ${d.signatories.length} signatories; only the first 4 fit and the rest were dropped`);
+      d.signatories = d.signatories.slice(0, 4);
+    }
+    if (!d.signatories.length) {
+      if (ctx.mode === 'strict') throw new FolioDocError('validation', 'Template data field "signatories" must be a non-empty array (validation \'strict\')');
+      ctx.doc.warn('Certificate has no signatories; the signature block was left empty');
+    }
+    return d;
   },
   render(doc, d, o = {}) {
     const T = theme(THEMES, o.theme, 'navy');
@@ -75,8 +106,10 @@ export default {
     }
     // --- signatures (a signature image asset replaces the script text)
     const sigs = d.signatories || [];
-    const slots = sigs.length === 1 ? [cx - 120] : [150, W - 150 - 240];
-    sigs.slice(0, 2).forEach((s, i) => {
+    const slots = sigs.length === 1 ? [cx - 120]
+      : sigs.length === 2 ? [150, W - 150 - 240]
+      : sigs.map((_, i) => 60 + i * (W - 120 - 240) / (sigs.length - 1));
+    sigs.forEach((s, i) => {
       const x = slots[i] ?? slots[0];
       if (s.signatureImage) p.image(s.signatureImage, x + 40, 610, 160, 38, { fit: 'contain' });
       else if (s.signature) p.text(s.signature, x + 120, 640, { align: 'center', font: 'Pinyon Script', size: 38, color: T.accent });

@@ -49,9 +49,18 @@ export function concat(parts) {
 
 const enc = new TextEncoder();
 export const utf8 = (s) => enc.encode(s);
+/** Encode a string as Latin-1 bytes. Characters outside Latin-1 used to
+ *  be silently truncated (& 255), corrupting stream data; they now throw
+ *  so the caller notices. (PDF content streams are ASCII by construction,
+ *  and PDF strings use UTF-16 via pdfText, so this should never fire on
+ *  well-formed output.) */
 export function latin1(s) {
   const out = new Uint8Array(s.length);
-  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 255;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c > 255) throw new Error(`latin1: character U+${c.toString(16).toUpperCase().padStart(4, '0')} at offset ${i} cannot be represented in Latin-1`);
+    out[i] = c;
+  }
   return out;
 }
 export function hex(u8) {

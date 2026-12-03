@@ -1,4 +1,4 @@
-import { theme, initials } from './_kit.js';
+import { theme, initials, val } from './_kit.js';
 
 const THEMES = {
   azure: { a: '#0b3c8a', b: '#1ea0f2', ink: '#0f172a', muted: '#64748b' },
@@ -18,6 +18,13 @@ export default {
   sample: { org: 'Northfield Academy', role: 'STUDENT', name: 'Naomi Ewane', id: 'NA-2024-0381', cls: 'Form 4 Science', valid: '07 / 2027', blood: 'O+', phone: '+237 600 000 000',
     address: '12 Garden Avenue, Bonanjo, Douala', back: 'This card is the property of Northfield Academy. If found, please return it to the address above. Not transferable.',
     logo: null, photo: null, signatureImage: null, authoritySignatureImage: null, authorityName: 'Dr. Helena Okoro' },
+  validate(d, ctx) {
+    for (const f of ['org', 'role', 'name', 'id', 'cls', 'valid', 'blood', 'phone', 'address', 'back', 'authorityName']) {
+      d[f] = val(d, f, { kind: 'string', required: true }, ctx);
+    }
+    for (const f of ['logo', 'photo', 'signatureImage', 'authoritySignatureImage']) d[f] = val(d, f, { allowNull: true }, ctx);
+    return d;
+  },
   render(doc, d, o = {}) {
     const T = theme(THEMES, o.theme, 'azure');
     // ---- front

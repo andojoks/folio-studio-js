@@ -27,9 +27,14 @@ export function parseJPEG(b) {
   let i = 2, adobe = false;
   while (i < b.length) {
     if (b[i] !== 0xff) { i++; continue; }
+    // A truncated marker used to yield len = NaN, then i += 2 + len kept i
+    // NaN forever (an infinite loop, same class as the parseXML hang).
+    if (i + 3 >= b.length) throw new Error('Invalid JPEG: truncated marker at offset ' + i);
     const m = b[i + 1], len = (b[i + 2] << 8) | b[i + 3];
-    if (m === 0xee && b[i + 4] === 0x41 && b[i + 5] === 0x64) adobe = true;
+    if (!Number.isFinite(len) || len < 2) throw new Error('Invalid JPEG: bad segment length at offset ' + i);
+    if (m === 0xee && i + 5 < b.length && b[i + 4] === 0x41 && b[i + 5] === 0x64) adobe = true;
     if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
+      if (i + 9 >= b.length) throw new Error('Invalid JPEG: truncated frame header');
       return { kind: 'jpeg', height: (b[i + 5] << 8) | b[i + 6], width: (b[i + 7] << 8) | b[i + 8], comps: b[i + 9], adobe, data: b };
     }
     i += 2 + len;
@@ -43,7 +48,9 @@ export function parsePNG(b) {
   let o = 8, ihdr = null, plte = null, trns = null;
   const idat = [];
   while (o < b.length) {
+    if (o + 8 > b.length) throw new Error('Invalid PNG: truncated chunk header');
     const len = be32(b, o), type = String.fromCharCode(b[o + 4], b[o + 5], b[o + 6], b[o + 7]);
+    if (len > b.length - o - 12) throw new Error(`Invalid PNG: ${type} chunk length ${len} overruns the file`);
     const d = b.subarray(o + 8, o + 8 + len);
     if (type === 'IHDR') ihdr = { w: be32(d, 0), h: be32(d, 4), depth: d[8], ctype: d[9], interlace: d[12] };
     else if (type === 'PLTE') plte = d;
@@ -54,6 +61,8 @@ export function parsePNG(b) {
   }
   if (!ihdr) throw new Error('Invalid PNG');
   if (ihdr.interlace) throw new Error('Interlaced PNG is not supported; re-save the image as non-interlaced');
+  // A palette PNG with no PLTE chunk used to dereference plte.length on null.
+  if (ihdr.ctype === 3 && !plte) throw new Error('Invalid PNG: palette image (colour type 3) without a PLTE chunk');
   return { kind: 'png', width: ihdr.w, height: ihdr.h, ...ihdr, plte, trns, idat: concat(idat) };
 }
 

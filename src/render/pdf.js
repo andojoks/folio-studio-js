@@ -18,6 +18,16 @@ const M = (m) => m.map(num).join(' ');
 const col = (c) => `${num(c.r / 255)} ${num(c.g / 255)} ${num(c.b / 255)}`;
 const union = (a, b) => !a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
 
+/** True when a link href is safe to emit as a PDF URI action: http(s),
+ *  mailto, ftp, or a relative URL / #fragment (no scheme). Any other
+ *  scheme (javascript:, data:, vbscript:, …) is rejected. */
+export function isSafeLink(href) {
+  const h = String(href).trim();
+  const m = h.match(/^([a-z][a-z0-9+.-]*):/i);
+  if (!m) return true;
+  return /^(https?|mailto|ftp)$/i.test(m[1]);
+}
+
 export function viewBoxMatrix(vb, W, H, par = 'xMidYMid meet') {
   const [vx, vy, vw, vh] = vb;
   const p = String(par).trim().split(/\s+/);
@@ -227,7 +237,10 @@ export class PDFRenderer {
     if (tag === 'g' || tag === 'switch') return this.drawChildren(cx, el, st);
     if (tag === 'a') {
       const href = el.attrs.href || el.attrs['xlink:href'];
-      if (href && cx.page) {
+      // Only safe URI schemes become PDF link annotations. javascript:/
+      // data:/vbscript: URIs (and anything else unrecognised) are dropped
+      // rather than emitted as a clickable action.
+      if (href && cx.page && isSafeLink(href)) {
         const b = this.bboxOf(el, null);
         if (b) {
           const r = transformBox(cx.ctm, b);
@@ -356,7 +369,9 @@ export class PDFRenderer {
       if (!bbox || bbox[2] - bbox[0] <= 0 || bbox[3] - bbox[1] <= 0) return null;
       G = mul([bbox[2] - bbox[0], 0, 0, bbox[3] - bbox[1], bbox[0], bbox[1]], G);
     }
-    const key = def.attrs.id || def;
+    const key = def; // key by the gradient element itself, not its id: two
+    // defs sharing an id (e.g. an imported SVG reusing lg1) must not share
+    // one shading, and ids are namespaced at creation/import anyway.
     let sh = this.shCache.get(key);
     if (!sh) {
       const stopsEl = chain.find(e => e.els.some(c => c.tag === 'stop'));
