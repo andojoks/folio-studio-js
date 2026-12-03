@@ -123,4 +123,67 @@ const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcS
   assert(!Folio.fromTemplate('certificate', {}).toSVG(0).includes('<image'), 'certificate without assets should emit no <image> elements');
 }
 
+// 7. Text alignment in textBlock: left / center / right / justify.
+// The engine must align the text WITHIN its box: center/right offset the
+// lines, justify stretches the non-last lines to the wrap width by
+// distributing extra word spacing (the last line stays left). This is the
+// behaviour the Designer's text-alignment control relies on.
+{
+  const TEXT = 'The quick brown fox jumps over the lazy dog and runs away into the forest to hide from the hunters.';
+  const W = 300, X = 50, SIZE = 16;
+  const tspans = (svg) => [...svg.matchAll(/<tspan([^>]*)>([^<]*)<\/tspan>/g)].map(m => {
+    const a = m[1];
+    const ws = /word-spacing="([^"]+)"/.exec(a);
+    return { x: +/x="([^"]+)"/.exec(a)[1], y: +/y="([^"]+)"/.exec(a)[1], ws: ws ? +ws[1] : null, text: m[2] };
+  });
+  const render = (align) => {
+    const doc = new Folio({ defaultFonts: true });
+    const page = doc.addPage();
+    page.textBlock(TEXT, { x: X, y: 100, width: W, size: SIZE, font: 'Poppins', align });
+    return tspans(doc.toSVG(0, { textMode: 'text' }));
+  };
+  const byLine = (ts) => {
+    const lines = new Map();
+    for (const t of ts) { if (!lines.has(t.y)) lines.set(t.y, []); lines.get(t.y).push(t); }
+    return [...lines.values()];
+  };
+  // left: every line starts at the block x, no word spacing
+  const left = render('left');
+  assert(left.length >= 2, 'aligned text should wrap to several lines');
+  assert(left.every(t => t.x === X), 'left-aligned lines should all start at the block x');
+  assert(left.every(t => t.ws === null), 'left-aligned lines should have no word spacing');
+  // center / right: lines are offset to the right of the block x, and a
+  // centred line starts left of the same right-aligned line
+  const center = render('center');
+  const right = render('right');
+  assert(center.every(t => t.x > X), 'center-aligned lines should be offset right of the block x');
+  assert(right.every(t => t.x > X), 'right-aligned lines should be offset right of the block x');
+  const cLines = byLine(center), rLines = byLine(right);
+  assert(cLines.length === rLines.length, 'center and right should wrap to the same lines');
+  cLines.forEach((line, i) => assert(line[0].x < rLines[i][0].x, 'a centred line should start left of the same right-aligned line'));
+  // single-line exact positions (measureText gives the exact text width)
+  const doc2 = new Folio({ defaultFonts: true });
+  const p2 = doc2.addPage();
+  const mw = p2.measureText('Alignment check', { size: 16, font: 'Poppins' }).width;
+  const single = (align) => {
+    const d = new Folio({ defaultFonts: true });
+    const pg = d.addPage();
+    pg.textBlock('Alignment check', { x: 50, y: 100, width: 400, size: 16, font: 'Poppins', align });
+    return tspans(d.toSVG(0, { textMode: 'text' }))[0].x;
+  };
+  const eps = 0.01;
+  assert(Math.abs(single('left') - 50) < eps, 'single-line left should start at the block x');
+  assert(Math.abs(single('center') - (50 + (400 - mw) / 2)) < eps, 'single-line center should be centred in the block');
+  assert(Math.abs(single('right') - (50 + 400 - mw)) < eps, 'single-line right should end at the block edge');
+  // justify: non-last lines carry distributed word spacing; the last line does not
+  const just = render('justify');
+  const jLines = byLine(just);
+  assert(jLines.length >= 2, 'justified text should wrap to several lines');
+  jLines.slice(0, -1).forEach((line, i) => {
+    assert(line.some(t => t.ws !== null && t.ws > 0), `justified line ${i + 1} should carry distributed word spacing`);
+  });
+  assert(jLines[jLines.length - 1].every(t => t.ws === null), 'the last justified line should not be stretched');
+  assert(just.every(t => t.x === X), 'justified lines should all start at the block x');
+}
+
 console.log(`smoke OK — PDF ${pdf.length} bytes, files in ${out}`);
